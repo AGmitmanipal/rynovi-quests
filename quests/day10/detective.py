@@ -30,7 +30,7 @@ def find_total(text: str) -> float | None:
     """TODO 10.2 · Find the line "Total: Rs 12,449.00" and return 12449.0.
     Careful: "Subtotal: Rs ..." is NOT the total. Return None if there's no total.
     (hint: a regex like r"^Total: Rs ([\\d,]+\\.\\d\\d)" with re.MULTILINE, then remove the commas)"""
-    pattern = r"^Total: Rs ([\\d,]+\\.\\d\\d)"
+    pattern = r"^Total: Rs ([\d,]+\.\d{2})"
     match = re.search(pattern, text, re.MULTILINE)
     if match is None:
         return None
@@ -56,7 +56,7 @@ def line_items(path: Path) -> list[dict]:
 def is_scan(path: Path) -> bool:
     """TODO 10.4 · True when the PDF has no text layer (so it needs OCR or a vision model), else False."""
     with pdfplumber.open(path) as pdf:
-        for page in pdf.pages():
+        for page in pdf.pages:
             if page.extract_text():
                 return False
     return True
