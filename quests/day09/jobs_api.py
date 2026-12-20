@@ -5,12 +5,11 @@ FastAPI's TestClient, so you don't need to run a server (but you can: fastapi de
 
 Run `python quest.py 9` after each TODO.
 """
-from fastapi import FastAPI, HTTPException, Response, status  # noqa: F401
+from fastapi import FastAPI, HTTPException, Response, status, Depends, Query  # noqa: F401
 from pydantic import BaseModel, Field  # noqa: F401
-from sqlmodel import SQLModel, Session
-from typing import Optional
-
-app = FastAPI(title="Rynovi jobs")
+from sqlmodel import Field, Session, SQLModel, create_engine, select
+from typing import Optional, Annotated
+from contextlib import asynccontextmanager
 
 START = {
     1: {"title": "AI Engineer", "company": "Sarvam", "salary_lpa": 24.0},
@@ -20,13 +19,13 @@ START = {
 JOBS: dict[int, dict] = {}
 
 
-def reset() -> None:
-    """Put the starting jobs back. The tests call this before each test."""
-    JOBS.clear()
-    JOBS.update({k: dict(v) for k, v in START.items()})
 
 
-reset()
+class Job(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    title: str = Field(min_length=2)
+    company: str
+    salary_lpa: Optional[float] = Field(default=None, ge=0)
 
 
 class JobIn(SQLModel, BaseModel):
@@ -39,23 +38,36 @@ class JobIn(SQLModel, BaseModel):
     #   company: str
     #   salary_lpa: float or None, default None, can't be negative
 
+sqlite_file_name = "database.db"
+sqlite_url = f"sqlite:///{sqlite_file_name}"
+
+connect_args = {"check_same_thread": False}
+engine = create_engine(sqlite_url, connect_args=connect_args)
+
+
+def create_db_and_tables():
+    SQLModel.metadata.create_all(engine)
+
+
+def get_session():
+    with Session(engine) as session:
+        yield session
+
+
+SessionDep = Annotated[Session, Depends(get_session)]
+
+app = FastAPI(title="Rynovi jobs", dependencies=[Depends(create_db_and_tables, scope="lifespan")])
 
 # TODO 9.1 · Two endpoints:
 #   GET /jobs           -> a list of every job, each as {"id": ..., "title": ..., "company": ..., "salary_lpa": ...}
 #   GET /jobs/{job_id}  -> that one job, same shape. If it doesn't exist: 404 with detail "job not found"
 #                          (raise HTTPException(status_code=404, detail="job not found"))
-@app.get("/jobs")
-def get_all_jobs():
-    result = []
-    for job_id, job_content in JOBS.items():
-            job_new = {"id": job_id, **job_content}
-            result.append(job_new)
-    return result
 
 @app.get("/jobs/{job_id}")
-def get_job_with_id(job_id: int):
+def get_job_with_id(session: SessionDep, job_id: int):
     try:
-        return {"id": job_id, **JOBS[job_id]}
+        job = session.get(Job, job_id)
+        return job
     except KeyError:
         raise HTTPException(status_code=404, detail="job not found")
     
@@ -63,15 +75,12 @@ def get_job_with_id(job_id: int):
 # TODO 9.2 · POST /jobs takes a JobIn, stores it with the next id (biggest id + 1),
 #            and returns the new job (with its id) and status code 201.
 
-@app.post("/jobs/")
-def create_job(new_job: JobIn, status_code=status.HTTP_201_CREATED):
-    latest_id = max(JOBS, default=0)+1
-    job = new_job.model_dump()
-    JOBS[latest_id] = job
-    return JOBS.append({
-        "id": latest_id,
-        **job
-    })
+@app.post("/jobs")
+def create_job(session: SessionDep, new_job: JobIn, status_code=status.HTTP_201_CREATED):
+    session.add(new_job)
+    session.commit()
+    session.refresh(hero)
+    return new_job
 
 
 
@@ -79,30 +88,23 @@ def create_job(new_job: JobIn, status_code=status.HTTP_201_CREATED):
 #            /jobs?min_salary=10 returns only jobs whose salary_lpa is at least 10 (jobs with no salary are left out).
 
 @app.get("/jobs")
-def get_job_with_min_salary(min_salary: float = None):
-    result = []
-    for job_id, job_content in JOBS.items():
-        salary = job_content["salary_lpa"]
-        if min_salary != None and (salary==None or salary < min_salary): 
-            continue
-        result.append({
-            "id": job_id,
-            **job_content
-        })
-    return result
-            
-
+def get_job_with_min_salary(session: SessionDep, min_salary: float = None):
+    statement = select(Job)
+    if min_salary != None:
+        statement = statement.where(Job.salary_lpa >= min_salary)
+    return session.exec(statement).all()
+    
 
 # TODO 9.4 · DELETE /jobs/{job_id} removes the job and returns status 204 with no body.
 #            Deleting a job that doesn't exist gives 404 "job not found".
 
 @app.delete("/jobs/{job_id}")
-def delete_job_with_id(job_id: int, status_code=status.HTTP_204_NO_CONTENT):
-    try:
-        del JOBS[job_id]
-    except KeyError:
-        raise HTTPException(status_code=404, detail="job not found")
-
+def delete_job_with_id(session: SessionDep, job_id: int, status_code=status.HTTP_204_NO_CONTENT):
+    job = session.get(Job, job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Hero not found")
+    session.delete(job)
+    session.commit()
     
 # - Swap the in-memory dict for SQLite (Day 8's SQL) so jobs survive a restart
 # - Add `PATCH /jobs/{id}` to update just the salary

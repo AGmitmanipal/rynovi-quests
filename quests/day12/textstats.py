@@ -1,4 +1,4 @@
-"""Day 12 · Agent on a leash
+I need a plan to implement this particular file, which is quest day 12 plan.md. List me the bullet points and plan the best architecture. """Day 12 · Agent on a leash
 
 Don't write this yourself: get your coding agent (Claude Code, Cursor, Copilot...) to do it, while you stay in charge.
 
